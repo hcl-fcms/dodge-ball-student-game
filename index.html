@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>閃避球大挑戰｜AI 運動創客隊學生作品</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;background:#0f1f38;color:#fff;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:12px}
+  h1{font-size:clamp(22px,4vw,34px);margin:6px 0 2px}
+  .sub{color:#bcd3f2;font-size:14px;margin-bottom:10px;text-align:center}
+  #hud{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:8px;font-size:16px}
+  .pill{background:#1b3560;border-radius:999px;padding:6px 14px}
+  #hpbar{width:min(92vw,720px);height:16px;background:#243a5e;border-radius:8px;overflow:hidden;margin-bottom:8px}
+  #hpfill{height:100%;background:linear-gradient(90deg,#2ecc71,#a3e635);width:100%;transition:width .2s}
+  #wrap{position:relative;width:min(92vw,720px)}
+  canvas{width:100%;display:block;background:linear-gradient(#7ec8f7,#dff3ff 70%,#8fd18b 70%,#6db866);border-radius:14px;touch-action:none}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(10,25,47,.72);border-radius:14px;text-align:center;padding:20px}
+  #overlay h2{font-size:clamp(24px,5vw,38px)}
+  #overlay p{color:#d7e6fb;max-width:560px;line-height:1.6}
+  .diffs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  button{font-family:inherit;font-size:16px;border:none;border-radius:10px;padding:10px 18px;cursor:pointer;background:#24477c;color:#fff}
+  button.sel{background:#f58c1a;color:#fff;font-weight:bold}
+  #startBtn{background:#0e9b8a;font-size:20px;font-weight:bold;padding:12px 34px}
+  #controls{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;justify-content:center}
+  #controls button{padding:12px 20px;font-size:17px;user-select:none;-webkit-user-select:none}
+  .hint{color:#bcd3f2;font-size:13px;margin-top:8px;text-align:center;line-height:1.7}
+  #msg{min-height:24px;font-size:17px;font-weight:bold;color:#ffd166;margin-top:6px;text-align:center}
+</style>
+</head>
+<body>
+<h1>🏐 閃避球大挑戰</h1>
+<div class="sub">AI 運動創客隊學生作品（按學生程式片段重建）｜閃避落球，收集金幣，撐到勝利！</div>
+<div id="hud">
+  <span class="pill">❤️ 生命 <b id="hp">200</b></span>
+  <span class="pill">🪙 金幣 <b id="coins">0</b> / 250</span>
+  <span class="pill">🛡️ 能量盾 <b id="shields">0</b></span>
+  <span class="pill">🏃 已閃避 <b id="dodged">0</b></span>
+  <span class="pill" id="bossPill" style="display:none">👹 魔王關 <b id="bossTime">15</b> 秒</span>
+</div>
+<div id="hpbar"><div id="hpfill"></div></div>
+<div id="wrap">
+  <canvas id="game" width="720" height="480"></canvas>
+  <div id="overlay">
+    <h2 id="ovTitle">選擇難度</h2>
+    <p id="ovText">用 ← → 或 A／D 移動，Shift 加速。成功閃避一球得金幣，集齊 250 個金幣勝利；困難模式集齊 240 個會開啟超級魔王關，撐過 15 秒才算勝利。</p>
+    <div class="diffs" id="diffs"></div>
+    <button id="startBtn">▶ 開始遊戲</button>
+  </div>
+</div>
+<div id="msg"></div>
+<div id="controls">
+  <button id="btnLeft">⬅ 左</button>
+  <button id="btnRight">右 ➡</button>
+  <button id="btnSkill">🎲 抽技能（45🪙）</button>
+  <button id="btnShield">🛡️ 買能量盾（30🪙）</button>
+</div>
+<div class="hint">鍵盤：← →／A D 移動｜Shift 加速｜S 抽技能｜B 買能量盾<br>技能：急速回血、子彈時間、雙倍金幣祝福、全場震波清球（按難度逐步解鎖）</div>
+
+<script>
+'use strict';
+// ===== 以下參數及狀態結構來自學生程式片段，原值保留 =====
+const DIFFICULTIES = {
+  super_easy:{key:'super_easy',label:'超級輕鬆',gradeLabel:'幼稚園至一年級',spawnMinSec:1.0,spawnMaxSec:2.0,fallDurationMin:2.2,fallDurationMax:2.8,maxHp:500,damage:15,homingChance:0,giantChance:0,unlockedSkillPool:['heal'],coinMultiplier:0.8},
+  easy:{key:'easy',label:'輕鬆',gradeLabel:'二年級',spawnMinSec:1.0,spawnMaxSec:1.8,fallDurationMin:1.8,fallDurationMax:2.3,maxHp:350,damage:20,homingChance:0,giantChance:0,unlockedSkillPool:['heal','slow'],coinMultiplier:0.9},
+  medium:{key:'medium',label:'中等',gradeLabel:'三年級至四年級',spawnMinSec:0.75,spawnMaxSec:0.9,fallDurationMin:0.75,fallDurationMax:0.9,maxHp:200,damage:25,homingChance:0,giantChance:0.28,unlockedSkillPool:['heal','slow','double_coin'],coinMultiplier:1.0},
+  hard:{key:'hard',label:'困難',gradeLabel:'五年級至六年級',spawnMinSec:0.5,spawnMaxSec:0.75,fallDurationMin:0.5,fallDurationMax:0.75,maxHp:150,damage:30,homingChance:0.08,giantChance:0.12,unlockedSkillPool:['heal','slow','double_coin','shockwave'],coinMultiplier:1.0}
+};
+const WIN_COINS=250, DODGE_REWARD_COINS=10, BOSS_TRIGGER_COINS=240, BOSS_SURVIVE_SECONDS=15;
+const SKILL_NAMES={shield:'能量盾',heal:'急速回血',slow:'子彈時間',double_coin:'雙倍金幣祝福',shockwave:'全場震波清球'};
+const RANDOM_SKILL_COST=45, SHIELD_COST=30; // 能量盾價格為重建時補上
+const gameState={
+  phase:'idle',difficultyKey:'medium',bossModeActive:false,bossBannerShown:false,bossTimer:0,
+  hp:200,maxHp:200,coins:0,dodgedCount:0,shields:0,shieldPurchasesBeforeBoss:0,
+  slowTimer:0,doubleCoinTimer:0,lastDrawnSkill:'',spawnTimer:0,balls:[],particles:[],floatingTexts:[],
+  player:{xRatio:0.5,vx:0,radius:24,walkPhase:0,actionMode:'idle',facing:1,invulnTimer:0},
+  inputs:{left:false,right:false,sprint:false,poseVx:0,poseRunBoost:0},
+  anonCode:'P'+Math.random().toString(36).slice(2,6).toUpperCase(),anonTag:''
+};
+// ===== 以下為按片段補完的遊戲邏輯 =====
+const cv=document.getElementById('game'),ctx=cv.getContext('2d');
+const W=cv.width,H=cv.height,GROUND=H*0.88;
+const $=id=>document.getElementById(id);
+const diff=()=>DIFFICULTIES[gameState.difficultyKey];
+const rand=(a,b)=>a+Math.random()*(b-a);
+
+const diffsEl=$('diffs');
+Object.values(DIFFICULTIES).forEach(d=>{
+  const b=document.createElement('button');
+  b.textContent=d.label+'（'+d.gradeLabel+'）';b.dataset.key=d.key;
+  if(d.key===gameState.difficultyKey)b.classList.add('sel');
+  b.onclick=()=>{gameState.difficultyKey=d.key;[...diffsEl.children].forEach(x=>x.classList.toggle('sel',x===b));resetStats();};
+  diffsEl.appendChild(b);
+});
+function resetStats(){const d=diff();gameState.hp=d.maxHp;gameState.maxHp=d.maxHp;gameState.coins=0;gameState.dodgedCount=0;gameState.shields=0;gameState.balls=[];updateHud();}
+function updateHud(){
+  $('hp').textContent=Math.max(0,Math.ceil(gameState.hp));
+  $('coins').textContent=gameState.coins;
+  $('shields').textContent=gameState.shields;
+  $('dodged').textContent=gameState.dodgedCount;
+  $('hpfill').style.width=Math.max(0,gameState.hp/gameState.maxHp*100)+'%';
+  $('bossPill').style.display=gameState.bossModeActive?'':'none';
+  if(gameState.bossModeActive)$('bossTime').textContent=Math.ceil(gameState.bossTimer);
+}
+function say(t){$('msg').textContent=t;}
+function floatText(x,y,t,color){gameState.floatingTexts.push({x,y,t,color,life:1});}
+
+function startGame(){
+  const d=diff();
+  Object.assign(gameState,{phase:'playing',bossModeActive:false,bossBannerShown:false,bossTimer:0,
+    hp:d.maxHp,maxHp:d.maxHp,coins:0,dodgedCount:0,shields:0,shieldPurchasesBeforeBoss:0,
+    slowTimer:0,doubleCoinTimer:0,lastDrawnSkill:'',spawnTimer:0.4,balls:[],particles:[],floatingTexts:[]});
+  gameState.player.xRatio=0.5;gameState.player.invulnTimer=0;
+  $('overlay').style.display='none';say('遊戲開始！閃避落球收集金幣！');updateHud();
+}
+function endGame(won,reason){
+  gameState.phase=won?'won':'lost';
+  $('ovTitle').textContent=won?'🎉 勝利！':'💥 遊戲結束';
+  $('ovText').textContent=reason+' 你收集了 '+gameState.coins+' 個金幣，成功閃避 '+gameState.dodgedCount+' 球。（玩家代號 '+gameState.anonCode+'，不儲存個人成績）';
+  $('startBtn').textContent='↻ 再玩一次';
+  $('overlay').style.display='flex';updateHud();
+}
+$('startBtn').onclick=startGame;
+
+function spawnBall(){
+  const d=diff(),giant=Math.random()<d.giantChance,homing=Math.random()<d.homingChance;
+  const fall=rand(d.fallDurationMin,d.fallDurationMax)*(gameState.bossModeActive?0.8:1);
+  gameState.balls.push({x:rand(30,W-30),y:-30,r:giant?42:20,vy:(GROUND+30)/fall,homing,giant,rot:0});
+}
+function drawSkill(){
+  if(gameState.phase!=='playing')return;
+  if(gameState.coins<RANDOM_SKILL_COST){say('金幣不足，抽技能需要 '+RANDOM_SKILL_COST+' 個金幣。');return;}
+  gameState.coins-=RANDOM_SKILL_COST;
+  const pool=diff().unlockedSkillPool;
+  const skill=pool[Math.floor(Math.random()*pool.length)];
+  gameState.lastDrawnSkill=skill;
+  const px=gameState.player.xRatio*W;
+  if(skill==='heal'){gameState.hp=Math.min(gameState.maxHp,gameState.hp+80);floatText(px,GROUND-90,'+80 ❤️','#2ecc71');}
+  if(skill==='slow'){gameState.slowTimer=5;floatText(px,GROUND-90,'子彈時間！','#38bdf8');}
+  if(skill==='double_coin'){gameState.doubleCoinTimer=10;floatText(px,GROUND-90,'雙倍金幣！','#f59e0b');}
+  if(skill==='shockwave'){gameState.balls.forEach(b=>burst(b.x,b.y));gameState.balls=[];floatText(px,GROUND-90,'全場震波！','#a78bfa');}
+  say('抽到技能：'+SKILL_NAMES[skill]+'！');updateHud();
+}
+function buyShield(){
+  if(gameState.phase!=='playing')return;
+  if(gameState.coins<SHIELD_COST){say('金幣不足，能量盾需要 '+SHIELD_COST+' 個金幣。');return;}
+  gameState.coins-=SHIELD_COST;gameState.shields++;
+  if(!gameState.bossModeActive)gameState.shieldPurchasesBeforeBoss++;
+  say('已裝備能量盾，可抵擋一次攻擊。');updateHud();
+}
+function burst(x,y){for(let i=0;i<10;i++)gameState.particles.push({x,y,vx:rand(-160,160),vy:rand(-220,40),life:rand(.3,.7)});}
+
+const keys={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'sprint',ShiftRight:'sprint'};
+addEventListener('keydown',e=>{
+  if(keys[e.code]){gameState.inputs[keys[e.code]]=true;e.preventDefault();}
+  if(e.code==='KeyS')drawSkill();
+  if(e.code==='KeyB')buyShield();
+  if(e.code==='Space'&&gameState.phase!=='playing'){startGame();e.preventDefault();}
+});
+addEventListener('keyup',e=>{if(keys[e.code])gameState.inputs[keys[e.code]]=false;});
+function hold(id,prop){const el=$(id);
+  const on=e=>{gameState.inputs[prop]=true;e.preventDefault();},off=()=>gameState.inputs[prop]=false;
+  el.addEventListener('pointerdown',on);el.addEventListener('pointerup',off);el.addEventListener('pointerleave',off);}
+hold('btnLeft','left');hold('btnRight','right');
+$('btnSkill').onclick=drawSkill;$('btnShield').onclick=buyShield;
+cv.addEventListener('pointermove',e=>{
+  if(gameState.phase!=='playing'||e.pointerType==='mouse'&&e.buttons===0)return;
+  const r=cv.getBoundingClientRect();
+  gameState.player.xRatio=Math.min(.96,Math.max(.04,(e.clientX-r.left)/r.width));
+});
+
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(gameState.phase==='playing')update(dt);
+  draw();requestAnimationFrame(frame);
+}
+function update(dt){
+  const d=diff(),p=gameState.player,inp=gameState.inputs;
+  const speed=(inp.sprint?0.85:0.55);
+  if(inp.left){p.xRatio-=speed*dt;p.facing=-1;p.actionMode='run';}
+  else if(inp.right){p.xRatio+=speed*dt;p.facing=1;p.actionMode='run';}
+  else p.actionMode='idle';
+  p.xRatio=Math.min(.96,Math.max(.04,p.xRatio));
+  if(p.actionMode==='run')p.walkPhase+=dt*14;
+  p.invulnTimer=Math.max(0,p.invulnTimer-dt);
+  gameState.slowTimer=Math.max(0,gameState.slowTimer-dt);
+  gameState.doubleCoinTimer=Math.max(0,gameState.doubleCoinTimer-dt);
+
+  if(!gameState.bossModeActive&&gameState.difficultyKey==='hard'&&gameState.coins>=BOSS_TRIGGER_COINS){
+    gameState.bossModeActive=true;gameState.bossTimer=BOSS_SURVIVE_SECONDS;gameState.bossBannerShown=true;
+    say('👹 超級魔王關開啟！撐過 '+BOSS_SURVIVE_SECONDS+' 秒便勝利！');
+  }
+  if(gameState.bossModeActive){
+    gameState.bossTimer-=dt;
+    if(gameState.bossTimer<=0){endGame(true,'你成功撐過超級魔王關！');return;}
+  }else if(gameState.coins>=WIN_COINS){endGame(true,'你集齊 '+WIN_COINS+' 個金幣！');return;}
+
+  gameState.spawnTimer-=dt;
+  if(gameState.spawnTimer<=0){
+    spawnBall();
+    gameState.spawnTimer=rand(d.spawnMinSec,d.spawnMaxSec)*(gameState.bossModeActive?0.7:1);
+  }
+  const px=p.xRatio*W,py=GROUND-30,slowF=gameState.slowTimer>0?0.45:1;
+  gameState.balls=gameState.balls.filter(b=>{
+    b.y+=b.vy*slowF*dt;b.rot+=dt*3;
+    if(b.homing)b.x+=Math.sign(px-b.x)*Math.min(Math.abs(px-b.x),90*dt);
+    const dx=b.x-px,dy=b.y-py;
+    if(dx*dx+dy*dy<(b.r+p.radius*0.8)**2){
+      if(p.invulnTimer<=0){
+        if(gameState.shields>0){gameState.shields--;say('🛡️ 能量盾抵擋了攻擊！');}
+        else{gameState.hp-=d.damage*(b.giant?1.5:1);floatText(px,py-60,'-'+Math.round(d.damage*(b.giant?1.5:1))+' ❤️','#ef4444');say('被擊中！生命減少。');}
+        p.invulnTimer=1;burst(b.x,b.y);updateHud();
+        if(gameState.hp<=0){endGame(false,'生命耗盡。');}
+      }
+      return false;
+    }
+    if(b.y-b.r>GROUND){
+      gameState.dodgedCount++;
+      const gain=Math.round(DODGE_REWARD_COINS*d.coinMultiplier*(gameState.doubleCoinTimer>0?2:1));
+      gameState.coins+=gain;floatText(b.x,GROUND-20,'+'+gain+' 🪙','#f59e0b');burst(b.x,GROUND);
+      updateHud();return false;
+    }
+    return true;
+  });
+  gameState.particles=gameState.particles.filter(q=>{q.x+=q.vx*dt;q.y+=q.vy*dt;q.vy+=500*dt;q.life-=dt;return q.life>0;});
+  gameState.floatingTexts=gameState.floatingTexts.filter(t=>{t.y-=40*dt;t.life-=dt;return t.life>0;});
+  updateHud();
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // 雲
+  ctx.fillStyle='rgba(255,255,255,.85)';
+  [[110,60],[330,42],[560,74]].forEach(([x,y])=>{ctx.beginPath();ctx.ellipse(x,y,52,20,0,0,7);ctx.ellipse(x+36,y+6,40,16,0,0,7);ctx.fill();});
+  if(gameState.bossModeActive){ctx.fillStyle='rgba(120,20,40,.18)';ctx.fillRect(0,0,W,H);}
+  // 球
+  gameState.balls.forEach(b=>{
+    ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.rot);
+    ctx.fillStyle=b.homing?'#9333ea':(b.giant?'#dc2626':'#f97316');
+    ctx.beginPath();ctx.arc(0,0,b.r,0,7);ctx.fill();
+    ctx.strokeStyle='#fff';ctx.lineWidth=3;
+    ctx.beginPath();ctx.arc(0,0,b.r*0.62,0,7);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-b.r,0);ctx.lineTo(b.r,0);ctx.stroke();
+    ctx.restore();
+    if(b.homing){ctx.font='16px sans-serif';ctx.fillText('🎯',b.x-8,b.y-b.r-6);}
+  });
+  // 玩家
+  const p=gameState.player,px=p.xRatio*W,py=GROUND-30;
+  if(!(p.invulnTimer>0&&Math.floor(performance.now()/120)%2===0)){
+    const leg=p.actionMode==='run'?Math.sin(p.walkPhase)*12:0;
+    ctx.strokeStyle='#1e3a5f';ctx.lineWidth=7;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(px,py+6);ctx.lineTo(px+leg,py+30);ctx.moveTo(px,py+6);ctx.lineTo(px-leg,py+30);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(px,py-14);ctx.lineTo(px-leg*.8,py+4);ctx.moveTo(px,py-14);ctx.lineTo(px+leg*.8,py+4);ctx.stroke();
+    ctx.fillStyle='#0e9b8a';ctx.beginPath();ctx.arc(px,py-8,17,0,7);ctx.fill();
+    ctx.fillStyle='#ffd9b3';ctx.beginPath();ctx.arc(px,py-34,14,0,7);ctx.fill();
+    ctx.fillStyle='#222';ctx.beginPath();ctx.arc(px+p.facing*5,py-36,2.4,0,7);ctx.fill();
+    ctx.fillStyle='#f58c1a';ctx.fillRect(px-14,py-50,28,7);
+  }
+  if(gameState.shields>0){ctx.strokeStyle='rgba(56,189,248,.85)';ctx.lineWidth=4;ctx.beginPath();ctx.arc(px,py-12,46,0,7);ctx.stroke();}
+  if(gameState.slowTimer>0){ctx.fillStyle='rgba(56,189,248,.14)';ctx.fillRect(0,0,W,H);}
+  ctx.fillStyle='#f59e0b';gameState.particles.forEach(q=>{ctx.beginPath();ctx.arc(q.x,q.y,4,0,7);ctx.fill();});
+  ctx.font='bold 20px "Microsoft JhengHei",sans-serif';ctx.textAlign='center';
+  gameState.floatingTexts.forEach(t=>{ctx.globalAlpha=Math.max(0,t.life);ctx.fillStyle=t.color;ctx.fillText(t.t,t.x,t.y);ctx.globalAlpha=1;});
+  if(gameState.bossModeActive){ctx.font='bold 30px "Microsoft JhengHei",sans-serif';ctx.fillStyle='#dc2626';ctx.fillText('👹 魔王關：撐住 '+Math.ceil(gameState.bossTimer)+' 秒！',W/2,44);}
+}
+resetStats();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
