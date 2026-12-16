@@ -54,7 +54,9 @@
   <button id="btnRight">右 ➡</button>
   <button id="btnSkill">🎲 抽技能（45🪙）</button>
   <button id="btnShield">🛡️ 買能量盾（30🪙）</button>
+  <button id="btnCamera">📷 開啟鏡頭感測</button>
 </div>
+<div id="camWrap" style="display:none;margin-top:10px;text-align:center"><video id="cam" autoplay playsinline muted style="width:220px;border-radius:12px;transform:scaleX(-1);border:3px solid #0e9b8a"></video><div class="hint">鏡頭感測中：向左／右移動身體，角色會跟隨；大幅郁動會加速。影像只在本機處理，不上傳、不儲存。</div></div>
 <div class="hint">鍵盤：← →／A D 移動｜Shift 加速｜S 抽技能｜B 買能量盾<br>技能：急速回血、子彈時間、雙倍金幣祝福、全場震波清球（按難度逐步解鎖）</div>
 
 <script>
@@ -263,6 +265,58 @@ function draw(){
   gameState.floatingTexts.forEach(t=>{ctx.globalAlpha=Math.max(0,t.life);ctx.fillStyle=t.color;ctx.fillText(t.t,t.x,t.y);ctx.globalAlpha=1;});
   if(gameState.bossModeActive){ctx.font='bold 30px "Microsoft JhengHei",sans-serif';ctx.fillStyle='#dc2626';ctx.fillText('👹 魔王關：撐住 '+Math.ceil(gameState.bossTimer)+' 秒！',W/2,44);}
 }
+
+// ===== 鏡頭感測（本機動作偵測，不上傳、不儲存影像）=====
+let camStream=null,camPrev=null;
+const camVideo=document.getElementById('cam');
+const camCanvas=document.createElement('canvas');camCanvas.width=64;camCanvas.height=48;
+const camCtx=camCanvas.getContext('2d',{willReadFrequently:true});
+async function toggleCamera(){
+  const btn=document.getElementById('btnCamera');
+  if(camStream){camStream.getTracks().forEach(tr=>tr.stop());camStream=null;camPrev=null;
+    document.getElementById('camWrap').style.display='none';btn.textContent='📷 開啟鏡頭感測';
+    gameState.inputs.poseVx=0;gameState.inputs.poseRunBoost=0;say('鏡頭感測已關閉。');return;}
+  try{
+    camStream=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240},audio:false});
+    camVideo.srcObject=camStream;
+    document.getElementById('camWrap').style.display='block';
+    btn.textContent='📷 關閉鏡頭感測';
+    say('鏡頭感測已開啟：向左／右移動身體控制角色。');
+    requestAnimationFrame(camLoop);
+  }catch(e){say('未能開啟鏡頭（可能未獲授權），請改用鍵盤或按鈕操作。');}
+}
+function camLoop(){
+  if(!camStream)return;
+  if(camVideo.readyState>=2){
+    camCtx.drawImage(camVideo,0,0,64,48);
+    const img=camCtx.getImageData(0,0,64,48).data;
+    const gray=new Float32Array(64*48);
+    for(let i=0;i<gray.length;i++)gray[i]=(img[i*4]+img[i*4+1]+img[i*4+2])/3;
+    if(camPrev){
+      let sumX=0,count=0;
+      for(let y=4;y<44;y++)for(let x=2;x<62;x++){
+        const i=y*64+x;
+        if(Math.abs(gray[i]-camPrev[i])>28){sumX+=x;count++;}
+      }
+      if(count>25){
+        const centroidX=sumX/count/64;          // 鏡頭畫面座標
+        const target=1-centroidX;               // 鏡像：身體向左，角色向左
+        const p=gameState.player;
+        const dx=target-p.xRatio;
+        gameState.inputs.poseVx=dx;
+        gameState.inputs.poseRunBoost=count>260?1:0;
+        if(gameState.phase==='playing'&&Math.abs(dx)>0.02){
+          p.xRatio=Math.min(.96,Math.max(.04,p.xRatio+dx*0.35));
+          p.facing=dx>0?1:-1;p.actionMode='run';p.walkPhase+=0.35;
+        }
+      }else{gameState.inputs.poseVx=0;gameState.inputs.poseRunBoost=0;}
+    }
+    camPrev=gray;
+  }
+  setTimeout(()=>requestAnimationFrame(camLoop),50);
+}
+document.getElementById('btnCamera').onclick=toggleCamera;
+
 resetStats();requestAnimationFrame(frame);
 </script>
 </body>
